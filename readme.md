@@ -78,3 +78,7 @@ An energy-optimized, 24/7 continuous-duty digital laboratory scale based on the 
 
 ## Detailed Documentation
 For an in-depth technical architecture and software safety breakdown, see [PROGRAMMBESCHREIBUNG.md](PROGRAMMBESCHREIBUNG.md).
+
+## License / Lizenz
+
+This project is licensed under the **MIT License** – see the [LICENSE](LICENSE) file for details.
