@@ -1,31 +1,31 @@
-# M5 Cardputer ADV – 24/7 Präzisionswaage (LVGL 9)
+# M5 Cardputer ADV – 24/7 Precision Scale (LVGL 9)
 
-Eine energieoptimierte, dauerlauffähige Digitalwaage auf Basis des **M5Stack Cardputer ADV** (ESP32-S3) und des **M5Stack Mini Scales Units** (5 kg Wägezelle, HX711 + STM32).
+An energy-optimized, 24/7 continuous-duty digital laboratory scale based on the **M5Stack Cardputer ADV** (ESP32-S3) and the **M5Stack Mini Scales Unit** (5 kg load cell, HX711 + STM32).
 
 ## Features
-* **Wiegen & Einheiten:** Echtzeitanzeige in Gramm (`g`) und Unzen (`oz`) inklusive Auslastungsbalken (0–5.000 g).
-* **Stückzählung (`Pieces`):** Berechnet das Einzelteilgewicht aus einer Referenzmenge und zählt beliebige Stückzahlen live.
-* **Interaktive Kalibrierung:** Direkt über die Cardputer-Tastatur inkl. dauerhafter Speicherung im NVS-Flash (`Preferences`).
-* **Adaptiver Signalfilter:** Gleitender 8-fach-Mittelwert mit Sprung-Erkennung (`> 1,5 g`) und begrenztem Auto-Zero-Tracking gegen Temperaturdrift.
-* **Optische Stabilitäts-LED:** Integrierte SK6812-LED am Waagenmodul wechselt von Orange (Einschwingen) auf Grün (Messwert stabil `±0,15 g`).
-* **24/7- & Low-Power-Architektur:** CPU-Takt 80 MHz, Wi-Fi/BT deaktiviert, mehrstufiger Display-Dimmer, Deep-Sleep im Akkubetrieb, ESP32-Hardware-Watchdog (5 s) und I2C-Auto-Reconnect.
+* **Weighing & Units:** Real-time readout in grams (`g`) and ounces (`oz`) including a load bar graph (0–5,000 g) and overload warning (`>= 4,850 g`).
+* **Piece Counting (`Pieces`):** Calculates single-unit weight from a reference quantity and counts parts live with numerical safeguards.
+* **Interactive Calibration:** Calibrate directly via the Cardputer keyboard with wear-leveled persistent storage in NVS flash (`Preferences`).
+* **Adaptive Signal Filtering:** 8-sample moving average filter with fast step detection (`> 1.5 g`) and bounded auto-zero tracking (`[Z]` toggle) against thermal drift.
+* **Optical Stability LED:** Built-in SK6812 RGB LED on the scale unit switches from orange (settling) to green (stable within `±0.15 g`), and red on overload.
+* **24/7 & Low-Power Architecture:** 80 MHz CPU clock, Wi-Fi/BT disabled, multi-stage display dimmer, toggleable deep sleep (`[S]`) on battery, ESP32 hardware watchdog (5 s), 50 ms I2C timeout, and automatic I2C bus recovery.
 
 ---
 
-## Hardware-Aufbau
+## Hardware Setup
 
-| Komponente | Details / Anschluss |
+| Component | Details / Connection |
 | :--- | :--- |
-| **Controller** | M5Stack Cardputer ADV (ESP32-S3, Display 240×135 px) |
-| **Waagenmodul** | M5Stack Unit Mini Scales (SKU: U173, max. 5 kg, I2C-Adresse `0x26`) |
-| **Verbindung** | HY2.0-4P Grove-Kabel an **Port A** (`SDA = GPIO 2`, `SCL = GPIO 1`) |
+| **Controller** | M5Stack Cardputer ADV (ESP32-S3, 240×135 px display) |
+| **Scale Module** | M5Stack Unit Mini Scales (SKU: U173, max. 5 kg, I2C address `0x26`) |
+| **Connection** | HY2.0-4P Grove cable connected to **Port A** (`SDA = GPIO 2`, `SCL = GPIO 1`) |
 
 ---
 
 ## Installation (PlatformIO)
 
-1. Projektordner in VS Code mit **PlatformIO** öffnen.
-2. Sicherstellen, dass folgende Struktur vorhanden ist:
+1. Open the project folder in VS Code with **PlatformIO**.
+2. Ensure the following directory structure is in place:
    ```text
    ├── include/
    │   └── lv_conf.h
@@ -33,7 +33,7 @@ Eine energieoptimierte, dauerlauffähige Digitalwaage auf Basis des **M5Stack Ca
    │   └── main.cpp
    └── platformio.ini
    ```
-3. Konfiguration in `platformio.ini`:
+3. Configure `platformio.ini`:
    ```ini
    [env:m5stack-cardputer-adv]
    platform = espressif32
@@ -52,27 +52,29 @@ Eine energieoptimierte, dauerlauffähige Digitalwaage auf Basis des **M5Stack Ca
        https://github.com
        lvgl/lvgl @ ^9.2.0
    ```
-4. Kompilieren und auf den Cardputer ADV flashen (`Upload`).
+4. Build and flash the firmware to the Cardputer ADV (`Upload`).
 
 ---
 
-## Bedienung
+## Controls
 
-| Taste | Funktion |
+| Key | Function |
 | :--- | :--- |
-| **`OK` (Enter)** | **Tara** (Nullstellen) bzw. Eingabe bestätigen |
-| **`U`** | Einheit umschalten zwischen **Gramm (`g`)** und **Unzen (`oz`)** |
-| **`P`** | **Stückzählung (`Pieces`)** starten / beenden |
-| **`C`** | **Kalibrierung** starten (Waage vorher leeren, dann Referenzgewicht in Gramm eintippen + `OK`) |
-| **`Fn` / `` ` ``** | Aktuelle Zahleneingabe abbrechen |
-| **`G0` (Gehäusetaster)** | Display aufwecken / aus dem Deep-Sleep starten |
+| **`OK` (Enter)** | **Tare** (zero the scale) or confirm numeric input |
+| **`U`** | Toggle unit between **grams (`g`)** and **ounces (`oz`)** |
+| **`P`** | Start / exit **Piece Counting (`Pieces`)** mode |
+| **`C`** | Start **Calibration** (empty the scale first, then enter reference weight in grams + `OK`) |
+| **`Z`** | Toggle **Auto-Zero Tracking** (`AZ:ON` / `AZ:OFF`, saved in NVS flash – disable for slow dosing) |
+| **`S`** | Toggle **Deep-Standby** (`SLP:ON` / `SLP:OFF`, saved in NVS flash – disable for long battery runs) |
+| **`Fn` / `` ` ``** | Cancel current numeric input |
+| **`G0` (Body Button)** | Wake display or wake device from Deep Sleep |
 
-### Energiespar-Stufen (Akkubetrieb)
-* **Nach 30 s Inaktivität:** Display dimmt auf ~14 %, Sensor-LED schaltet ab.
-* **Nach 90 s Inaktivität:** Display-Backlight geht komplett aus, Messrate sinkt auf 2 Hz (wacht bei Gewichtsänderung `> 0,5 g` sofort auf).
-* **Nach 5 Min. Inaktivität:** Wechsel in den **Deep-Sleep** (nur im Akkubetrieb; am USB-Netzteil bleibt die Waage für den 24/7-Betrieb dauerhaft aktiv).
+### Power-Saving Stages (Battery Operation)
+* **After 30 s inactivity:** Display dims to ~14 %, scale status LED turns off.
+* **After 90 s inactivity:** Display backlight turns off completely, sampling rate drops to 2 Hz (wakes instantly on weight change `> 0.5 g` or keypress).
+* **After 5 min inactivity:** Enters **Deep Sleep** (only when running on battery and `SLP:ON` is active; when powered via USB-C, the scale stays continuously active for 24/7 operation).
 
 ---
 
-## Weiterführende Dokumentation
-Eine detaillierte technische Architektur- und Funktionsbeschreibung findest du in der Datei [PROGRAMMBESCHREIBUNG.md](PROGRAMMBESCHREIBUNG.md).
+## Detailed Documentation
+For an in-depth technical architecture and software safety breakdown, see [PROGRAMMBESCHREIBUNG.md](PROGRAMMBESCHREIBUNG.md).
