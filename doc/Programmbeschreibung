@@ -1,0 +1,72 @@
+# Technische Programmbeschreibung – 24/7 Digitalwaage
+
+## 1. Systemarchitektur & Zielsetzung
+Diese Firmware steuert eine mobile und stationär einsetzbare Präzisionswaage auf Basis des **M5Stack Cardputer ADV** (ESP32-S3) in Kombination mit dem **M5Stack Mini Scales Unit** (5-kg-Wägezelle mit 24-Bit-ADC HX711 und STM32F030-I2C-Controller).
+
+Die Softwarearchitektur folgt zwei Hauptzielen:
+1. **24/7-Dauerlauftauglichkeit:** Vollständiger Verzicht auf dynamische Speicherallokation (`String`, `new`, `malloc` im Loop), Absicherung durch den Hardware-Watchdog, Plausibilitätsprüfungen auf dem I2C-Bus sowie automatische Wiederherstellung nach Verbindungsunterbrechungen.
+2. **Maximale Batterielaufzeit:** Drosselung des Systemtakts, Abschaltung ungenutzter Funk-Peripherie und ein dreistufiges Power-Management-System.
+
+---
+
+## 2. Software-Aufbau & Module (`src/main.cpp`)
+
+Der Quellcode ist modular in sechs logische Schichten gegliedert:
+
+### 2.1 Hardware- & Energie-Konstanten
+Alle Pinbelegungen, Grenzwerte und Zeitintervalle sind als typsichere `static constexpr`-Konstanten definiert:
+* **I2C-Schnittstelle:** `SDA = GPIO 2`, `SCL = GPIO 1`, Sensor-Adresse `0x26`.
+* **Messbereich:** `MAX_SCALE_GRAMS = 5000.0f` (entspricht 100 % auf dem LVGL-Auslastungsbalken).
+* **Drift-Schutz:** `MAX_ZERO_DRIFT_G = 25.0f` begrenzt die automatische Nullpunktkorrektur nach oben und unten.
+
+### 2.2 Speichermanagement (Zero-Heap-Fragmentation)
+Im 24/7-Betrieb führt die Verwendung der Arduino-Klasse `String` durch wiederholtes Allokieren und Freigeben langfristig zur Fragmentierung des Heaps. Stattdessen verwendet das Programm ausschließlich statisch im BSS-Segment allokierte Puffer mit festen Größen:
+* `draw_buf`: Statischer LVGL-9-Zeichenpuffer (`240 × 20 × 2 Bytes = 9.600 Bytes`).
+* `inputBuffer`: Nullterminiertes `char`-Array (`11 Bytes`) für Tastatureingaben.
+* `lastWeightText` / `lastSubText`: Text-Caches (`32` bzw. `64 Bytes`), die über `setLabelIfChanged()` verhindern, dass identische Strings erneut über den SPI-Bus an das Display gesendet werden.
+
+### 2.3 Signalverarbeitung & Filterung
+Wägezellen im Grammbereich unterliegen mechanischen Vibrationen und elektrischem Rauschen. Die Messwertaufbereitung erfolgt in drei Stufen:
+1. **Plausibilitätsprüfung (`readFilteredWeight`):** Prüft per I2C-Ping (`Wire.endTransmission() == 0`) die Erreichbarkeit des Sensors und verwirft ungültige Gleitkommawerte (`!std::isfinite(raw)` oder Werte `> ±20.000 g`).
+2. **Adaptiver Ringpuffer (`FILTER_SIZE = 8`):** Berechnet das arithmetische Mittel der letzten 8 Messwerte. Erkennt der Algorithmus einen schnellen Lastwechsel (`fabsf(raw - currentAvg) > 1.5f`), wird der Puffer sofort geleert (`resetFilter()`), sodass die Anzeige beim Auflegen oder Abnehmen ohne Verzögerung springt.
+3. **Begrenztes Auto-Zero-Tracking:** Dehnungsmessstreifen driften bei Temperaturänderungen langsam weg. Befindet sich die Waage im stabilen Zustand nahe dem Nullpunkt (`< 1,5 g`) und beträgt die Änderungsrate weniger als `0,06 g` pro Messzyklus, führt der Algorithmus `zeroDriftOffset` sanft nach (`25 %` der Abweichung pro Zyklus), bis maximal `±25,0 g`.
+4. **Nullpunkt-Totzone:** Werte innerhalb von `±0,08 g` werden als `0.0 g` ausgegeben, um ein Flackern zwischen `0.0 g` und `-0.0 g` zu unterbinden.
+
+### 2.4 Stabilitätsbewertung & LED-Steuerung
+Die Funktion `isWeightStable()` ermittelt das Minimum und Maximum aller 8 Werte im Ringpuffer. Liegt die Spannweite `(maxVal - minVal) <= 0,15 g`, gilt das Gewicht als eingeschwungen:
+* **Stabiles Gewicht:** Die RGB-LED des Mini Scales Units leuchtet **Grün (`0x00FF00`)**.
+* **Einschwingphase / Lastwechsel:** Die LED leuchtet **Orange (`0xFF8800`)**.
+* **Energiesparmodus:** Sobald das Display gedimmt oder ausgeschaltet wird, schaltet die Firmware die LED komplett ab (`0x000000`), um ca. 15–20 mA Ruhestrom einzusparen.
+
+### 2.5 Zustandsautomat der Benutzeroberfläche (`AppMode`)
+Die Bedienung über die Cardputer-Tastatur (`handle_keyboard()`) arbeitet als endlicher Zustandsautomat mit drei Modi:
+* **`AppMode::WEIGH` (Standard):** Zeigt das aktuelle Gewicht in `g` oder `oz` (Umrechnungsfaktor `0.03527396f`) sowie die prozentuale Auslastung an. `OK` setzt den Nullpunkt (`scale.setOffset()`).
+* **`AppMode::COUNT` (Stückzählung):** Nach Auflegen einer bekannten Referenzmenge und Eingabe der Stückzahl berechnet das System `unitPieceWeight = measured / val` und zeigt fortan die gerundete Stückzahl (`lroundf`) an.
+* **`AppMode::CALIBRATE` (Kalibrierung):** Nullt zunächst die leere Waage, misst danach das aufgelegte Referenzgewicht und berechnet den neuen Kalibrierfaktor:
+  $$\text{newGap} = \text{currentGap} \times \frac{\text{measured}}{\text{targetValue}}$$
+  Dieser Wert wird anschließend nichtflüchtig im NVS-Flash (`Preferences`, Namespace `"scale_cfg"`, Key `"gap_val"`) abgelegt und bei jedem Neustart automatisch wiederhergestellt.
+
+---
+
+## 3. Power-Management-Konzept
+
+Um die Laufzeit des internen LiPo-Akkus zu maximieren, greifen vier Maßnahmen ineinander:
+
+1. **Systemtakt & Funkabschaltung (`setup`):**
+   * Reduktion des ESP32-S3-CPU-Takts von 240 MHz auf **80 MHz** (`setCpuFrequencyMhz(80)`).
+   * Vollständiges Deaktivieren von WLAN (`WiFi.mode(WIFI_OFF)`) und Bluetooth (`btStop()`).
+2. **Stufe 1 – Display-Dimmen (`30 s` Inaktivität):**
+   * Absenkung der Hintergrundbeleuchtung von `160` (~63 %) auf `35` (~14 %) und Abschalten der Sensor-LED.
+3. **Stufe 2 – Display-Aus (`90 s` Inaktivität):**
+   * Abschalten des Backlights (`M5Cardputer.Display.sleep()`) und Aussetzen des LVGL-Renderings. Die Waage fragt den Sensor im Hintergrund weiterhin alle `500 ms` (2 Hz) ab. Sobald sich das Gewicht um mehr als `0,5 g` ändert oder eine Taste gedrückt wird, weckt `registerActivity()` das System sofort wieder auf.
+4. **Stufe 3 – Deep-Sleep (`300 s` / 5 Min. Inaktivität):**
+   * Wird **nur im reinen Akkubetrieb** (`!M5Cardputer.Power.isCharging()`) ausgelöst. Der Task-Watchdog wird sauber deregistriert und der ESP32 wechselt in den Deep-Sleep (`esp_deep_sleep_start()`). Das Aufwecken erfolgt über den Gehäusetaster **G0 (`GPIO 0`, EXT0-Wakeup)**.
+   * *24/7-Netzteilbetrieb:* Sobald eine externe USB-C-Stromversorgung erkannt wird, wird Stufe 3 dauerhaft übersprungen, sodass die Waage ununterbrochen messbereit bleibt.
+
+---
+
+## 4. Ausfallsicherheit & Fehlerbehandlung (24/7-Betrieb)
+
+* **Hardware-Watchdog (`esp_task_wdt`):** Ein 5-Sekunden-Watchdog überwacht die Hauptschleife (`loop()`). Sollte eine externe Bibliothek oder ein Bus-Zugriff blockieren, löst der ESP32 automatisch einen Hardware-Reset aus.
+* **I2C-Auto-Reconnect:** Registriert `readFilteredWeight()` fünf aufeinanderfolgende Kommunikationsfehler, wechselt das System in den Fehlerzustand (`sensorOnline = false`), zeigt `"I2C ERR"` auf dem Display an und initialisiert den `Wire`-Bus im Sekundentakt neu, bis das Waagenmodul wieder antwortet.
+* **Überlaufsichere Zeitsteuerung:** Sämtliche Timer nutzen vorzeichenlose Differenzvergleiche (`millis() - last_timestamp >= interval`), wodurch der 32-Bit-Timer-Überlauf nach 49,7 Tagen keinerlei Fehlfunktion verursacht.
